@@ -1,0 +1,1 @@
+print("hai gays my name rifqi putra azira")
