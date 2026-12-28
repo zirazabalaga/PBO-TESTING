@@ -1,0 +1,20 @@
+[
+    {
+        "kode_kelas": "IF101-A",
+        "kode_mk": "IF101",
+        "nidn": "123456",
+        "hari": "Senin",
+        "waktu": "08.00-10.30",
+        "ruangan": "C303",
+        "kapasitas": 42
+    },
+    {
+        "kode_kelas": "IF101-B",
+        "kode_mk": "IF102",
+        "nidn": "123456",
+        "hari": "Senin",
+        "waktu": "10.30-13.00",
+        "ruangan": "C303",
+        "kapasitas": 42
+    }
+]
