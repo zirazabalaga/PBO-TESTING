@@ -1,5 +1,6 @@
 import json
 import os
+import sqlite3
 
 class Pengguna:
 
@@ -177,7 +178,6 @@ class Nilai:
         self.uas = uas
 
     def hitung_nilai_akhir(self):
-        # Bobot standar: Kehadiran 10%, Tugas 20%, UTS 30%, UAS 40%
         return (self.kehadiran * 0.10) + (self.tugas * 0.20) + (self.uts * 0.30) + (self.uas * 0.40)
 
     def konversi_huruf(self):
@@ -193,22 +193,76 @@ class Nilai:
         else:
             return "E"
 
-class PenyimpananJSON:
+class PenyimpananDatabase:
 
-    @staticmethod
-    def simpan(nama_file, data):
-        with open(nama_file, "w") as file:
-            json.dump(data, file, indent=4)
+    SKEMA = [
+        "CREATE TABLE IF NOT EXISTS mahasiswa (nim TEXT PRIMARY KEY, nama TEXT, prodi TEXT, angkatan INTEGER)",
+        "CREATE TABLE IF NOT EXISTS dosen (nidn TEXT PRIMARY KEY, nama TEXT, prodi TEXT)",
+        "CREATE TABLE IF NOT EXISTS mata_kuliah (kode TEXT PRIMARY KEY, nama TEXT, sks INTEGER)",
+        "CREATE TABLE IF NOT EXISTS kelas_kuliah (kode_kelas TEXT PRIMARY KEY, kode_mk TEXT, nidn TEXT, hari TEXT, waktu TEXT, ruangan TEXT, kapasitas INTEGER)",
+        "CREATE TABLE IF NOT EXISTS krs (nim TEXT, kode_kelas TEXT, semester TEXT, PRIMARY KEY (nim, kode_kelas))",
+        "CREATE TABLE IF NOT EXISTS nilai (nim TEXT, kode_kelas TEXT, kehadiran REAL, tugas REAL, uts REAL, uas REAL, PRIMARY KEY (nim, kode_kelas))"
+    ]
 
-    @staticmethod
-    def baca(nama_file):
-        if os.path.exists(nama_file):
-            with open(nama_file, "r") as file:
-                try:
-                    return json.load(file)
-                except json.JSONDecodeError:
-                    return []
-        return []
+    def __init__(self, nama_file):
+        self.nama_file = nama_file
+
+    def jalankan(self, perintah, nilai=()):
+        koneksi = sqlite3.connect(self.nama_file)
+        koneksi.row_factory = sqlite3.Row
+        try:
+            with koneksi:
+                return [dict(baris) for baris in koneksi.execute(perintah, nilai)]
+        finally:
+            koneksi.close()
+
+    def siapkan(self, data_awal):
+        koneksi = sqlite3.connect(self.nama_file)
+        try:
+            with koneksi:
+                for perintah in self.SKEMA:
+                    koneksi.execute(perintah)
+
+                if koneksi.execute("PRAGMA user_version").fetchone()[0] == 0:
+                    for tabel, daftar in data_awal.items():
+                        for data in daftar:
+                            kolom = ", ".join(data)
+                            tanda = ", ".join("?" for _ in data)
+                            koneksi.execute(
+                                f"INSERT OR IGNORE INTO {tabel} ({kolom}) VALUES ({tanda})",
+                                list(data.values())
+                            )
+                    koneksi.execute("PRAGMA user_version = 1")
+        finally:
+            koneksi.close()
+
+    def baca(self, tabel):
+        return self.jalankan(f"SELECT * FROM {tabel} ORDER BY rowid")
+
+    def tambah(self, tabel, data):
+        kolom = ", ".join(data)
+        tanda = ", ".join("?" for _ in data)
+        self.jalankan(
+            f"INSERT INTO {tabel} ({kolom}) VALUES ({tanda})",
+            list(data.values())
+        )
+
+    def ubah(self, tabel, data, kunci):
+        isi = ", ".join(f"{kolom} = ?" for kolom in data)
+        syarat = " AND ".join(f"{kolom} = ?" for kolom in kunci)
+        self.jalankan(
+            f"UPDATE {tabel} SET {isi} WHERE {syarat}",
+            list(data.values()) + list(kunci.values())
+        )
+
+    def hapus(self, tabel, kunci):
+        syarat = " AND ".join(f"{kolom} = ?" for kolom in kunci)
+        self.jalankan(
+            f"DELETE FROM {tabel} WHERE {syarat}",
+            list(kunci.values())
+        )
+
+database = PenyimpananDatabase("siakad.db")
 
 class SIAKAD:
 
@@ -290,34 +344,29 @@ daftar_kelas = []
 daftar_krs = []
 daftar_nilai = []
 
-def simpan_mahasiswa():
+def baca_json(nama_file, data_bawaan):
+    if not os.path.exists(nama_file):
+        return data_bawaan
 
-    with open("mahasiswa.json", "w") as file:
+    with open(nama_file, "r") as file:
+        try:
+            return json.load(file)
+        except json.JSONDecodeError:
+            return []
 
-        json.dump(
-            daftar_mahasiswa,
-            file,
-            indent=4
-        )
-
-    print("Data berhasil disimpan!")
+def siapkan_database():
+    database.siapkan({
+        "mahasiswa": baca_json("mahasiswa.json", daftar_mahasiswa),
+        "dosen": baca_json("dosen.json", daftar_dosen),
+        "mata_kuliah": baca_json("matakuliah.json", []),
+        "kelas_kuliah": baca_json("kelas.json", []),
+        "krs": baca_json("krs.json", []),
+        "nilai": baca_json("nilai.json", [])
+    })
 
 def baca_mahasiswa():
-
     global daftar_mahasiswa
-
-    if os.path.exists("mahasiswa.json"):
-
-        with open("mahasiswa.json", "r") as file:
-
-            try:
-                daftar_mahasiswa = json.load(file)
-
-            except json.JSONDecodeError:
-                daftar_mahasiswa = []
-
-    else:
-        simpan_mahasiswa()
+    daftar_mahasiswa = database.baca("mahasiswa")
 
 def tambah_mahasiswa():
 
@@ -346,8 +395,9 @@ def tambah_mahasiswa():
         "angkatan": angkatan
     }
 
+    database.tambah("mahasiswa", mahasiswa)
     daftar_mahasiswa.append(mahasiswa)
-    simpan_mahasiswa()
+    print("Data berhasil disimpan!")
     print("Mahasiswa berhasil ditambahkan!")
 
 def tampilkan_mahasiswa():
@@ -378,18 +428,21 @@ def ubah_mahasiswa():
 
             print("Data ditemukan!")
 
-            mhs["nama"] = input("Nama baru: ")
-            mhs["prodi"] = input("Prodi baru: ")
+            nama = input("Nama baru: ")
+            prodi = input("Prodi baru: ")
 
             try:
-                mhs["angkatan"] = int(
+                angkatan = int(
                     input("Angkatan baru: ")
                 )
             except ValueError:
                 print("Angkatan harus berupa angka!")
                 return
 
-            simpan_mahasiswa()
+            data = {"nama": nama, "prodi": prodi, "angkatan": angkatan}
+            database.ubah("mahasiswa", data, {"nim": nim})
+            mhs.update(data)
+            print("Data berhasil disimpan!")
             print("Data berhasil diubah!")
             return
 
@@ -405,29 +458,17 @@ def hapus_mahasiswa():
 
         if mhs["nim"] == nim:
 
+            database.hapus("mahasiswa", {"nim": nim})
             daftar_mahasiswa.remove(mhs)
-
-            simpan_mahasiswa()
+            print("Data berhasil disimpan!")
             print("Data berhasil dihapus!")
             return
 
     print("Mahasiswa tidak ditemukan!")
 
-def simpan_dosen():
-    with open("dosen.json", "w") as file:
-        json.dump(daftar_dosen, file, indent=4)
-print("Data dosen berhasil disimpan!")
-
 def baca_dosen():
     global daftar_dosen
-    if os.path.exists("dosen.json"):
-        with open("dosen.json", "r") as file:
-            try:
-                daftar_dosen = json.load(file)
-            except json.JSONDecodeError:
-                daftar_dosen = []
-    else:
-        simpan_dosen()
+    daftar_dosen = database.baca("dosen")
 
 def tambah_dosen():
     print("\n=== TAMBAH DOSEN ===")
@@ -447,8 +488,9 @@ def tambah_dosen():
         "prodi": prodi
     }
 
+    database.tambah("dosen", dosen)
     daftar_dosen.append(dosen)
-    simpan_dosen()
+    print("Data dosen berhasil disimpan!")
     print("Dosen berhasil ditambahkan!")
 
 def tampilkan_dosen():
@@ -470,9 +512,12 @@ def ubah_dosen():
     for dsn in daftar_dosen:
         if dsn["nidn"] == nidn:
             print("Data ditemukan!")
-            dsn["nama"] = input("Nama baru: ")
-            dsn["prodi"] = input("Prodi baru: ")
-            simpan_dosen()
+            nama = input("Nama baru: ")
+            prodi = input("Prodi baru: ")
+            data = {"nama": nama, "prodi": prodi}
+            database.ubah("dosen", data, {"nidn": nidn})
+            dsn.update(data)
+            print("Data dosen berhasil disimpan!")
             print("Data dosen berhasil diubah!")
             return
 
@@ -484,8 +529,9 @@ def hapus_dosen():
 
     for dsn in daftar_dosen:
         if dsn["nidn"] == nidn:
+            database.hapus("dosen", {"nidn": nidn})
             daftar_dosen.remove(dsn)
-            simpan_dosen()
+            print("Data dosen berhasil disimpan!")
             print("Data dosen berhasil dihapus!")
             return
 
@@ -517,8 +563,9 @@ def tambah_matakuliah():
         "sks": sks
     }
 
+    database.tambah("mata_kuliah", matakuliah)
     daftar_matakuliah.append(matakuliah)
-    simpan_matakuliah()
+    print("Data mata kuliah berhasil disimpan!")
     print("Mata kuliah berhasil ditambahkan!")
 
 def tampilkan_matakuliah():
@@ -543,14 +590,17 @@ def ubah_matakuliah():
     for mk in daftar_matakuliah:
         if mk["kode"] == kode:
             print("Data ditemukan!")
-            mk["nama"] = input("Nama mata kuliah baru: ")
+            nama = input("Nama mata kuliah baru: ")
             try:
-                mk["sks"] = int(input("Jumlah SKS baru: "))
+                sks = int(input("Jumlah SKS baru: "))
             except ValueError:
                 print("SKS harus berupa angka!")
                 return
 
-            simpan_matakuliah()
+            data = {"nama": nama, "sks": sks}
+            database.ubah("mata_kuliah", data, {"kode": kode})
+            mk.update(data)
+            print("Data mata kuliah berhasil disimpan!")
             print("Mata kuliah berhasil diubah!")
             return
 
@@ -562,8 +612,9 @@ def hapus_matakuliah():
 
     for mk in daftar_matakuliah:
         if mk["kode"] == kode:
+            database.hapus("mata_kuliah", {"kode": kode})
             daftar_matakuliah.remove(mk)
-            simpan_matakuliah()
+            print("Data mata kuliah berhasil disimpan!")
             print("Mata kuliah berhasil dihapus!")
             return
 
@@ -599,94 +650,25 @@ def lihat_krs_per_matakuliah():
         print("Belum ada mahasiswa yang mengambil mata kuliah ini.")
 
 
-def simpan_matakuliah():
-
-    with open("matakuliah.json", "w") as file:
-
-        json.dump(
-            daftar_matakuliah,
-            file,
-            indent=4
-        )
-
-    print("Data mata kuliah berhasil disimpan!")
-
 def baca_matakuliah():
-
     global daftar_matakuliah
-
-    if os.path.exists("matakuliah.json"):
-
-        with open("matakuliah.json", "r") as file:
-
-            try:
-                daftar_matakuliah = json.load(file)
-
-            except json.JSONDecodeError:
-                daftar_matakuliah = []
-
-    else:
-        simpan_matakuliah()
-
-def simpan_kelas():
-
-    data_kelas = []
-
-    for kelas in daftar_kelas:
-
-        data = {
-            "kode_kelas": kelas.kode_kelas,
-            "kode_mk": kelas.kode_mk,
-            "nidn": kelas.nidn,
-            "hari": kelas.hari,
-            "waktu": kelas.waktu,
-            "ruangan": kelas.ruangan,
-            "kapasitas": kelas.kapasitas
-        }
-
-        data_kelas.append(data)
-
-    with open("kelas.json", "w") as file:
-
-        json.dump(data_kelas, file, indent=4)
-
-    print("Data kelas berhasil disimpan!")
+    daftar_matakuliah = database.baca("mata_kuliah")
 
 def baca_kelas():
-
     global daftar_kelas
-
-    daftar_kelas = []
-
-    if os.path.exists("kelas.json"):
-
-        with open("kelas.json", "r") as file:
-
-            try:
-                data_kelas = json.load(file)
-
-                for data in data_kelas:
-
-                    kelas = KelasKuliah(
-                        data["kode_kelas"],
-                        data["kode_mk"],
-                        data["nidn"],
-                        data["hari"],
-                        data["waktu"],
-                        data["ruangan"],
-                        data["kapasitas"]
-                    )
-
-                    daftar_kelas.append(kelas)
-
-            except json.JSONDecodeError:
-                daftar_kelas = []
+    daftar_kelas = [KelasKuliah(**data) for data in database.baca("kelas_kuliah")]
 
 def tambah_kelas():
 
     print("\n=== TAMBAH KELAS KULIAH ===")
 
     kode_kelas = input("Kode kelas: ")
+
+    for kelas in daftar_kelas:
+        if kelas.kode_kelas == kode_kelas:
+            print("Kode kelas sudah terdaftar!")
+            return
+
     kode_mk = input("Kode mata kuliah: ")
 
     mata_kuliah_ada = False
@@ -737,9 +719,9 @@ def tambah_kelas():
         kapasitas
     )
 
+    database.tambah("kelas_kuliah", vars(kelas))
     daftar_kelas.append(kelas)
-
-    simpan_kelas()
+    print("Data kelas berhasil disimpan!")
 
     print("Kelas berhasil ditambahkan!")
 
@@ -804,86 +786,18 @@ def isi_krs(pengguna):
         semester
     )
 
+    database.tambah("krs", vars(data_krs))
     daftar_krs.append(data_krs)
-    simpan_krs()
+    print("Data KRS berhasil disimpan!")
     print("KRS berhasil ditambahkan!")
 
-def simpan_krs():
-
-    data_krs = []
-
-    for krs in daftar_krs:
-
-        data = {
-            "nim": krs.nim,
-            "kode_kelas": krs.kode_kelas,
-            "semester": krs.semester
-        }
-
-        data_krs.append(data)
-
-    with open("krs.json", "w") as file:
-
-        json.dump(data_krs, file, indent=4)
-
-    print("Data KRS berhasil disimpan!")
-
 def baca_krs():
-
     global daftar_krs
-
-    daftar_krs = []
-
-    if os.path.exists("krs.json"):
-
-        with open("krs.json", "r") as file:
-
-            try:
-                data_krs = json.load(file)
-
-                for data in data_krs:
-
-                    krs = KRS(
-                        data["nim"],
-                        data["kode_kelas"],
-                        data["semester"]
-                    )
-
-                    daftar_krs.append(krs)
-
-            except json.JSONDecodeError:
-                daftar_krs = []
-
-def simpan_nilai():
-    data_nilai = []
-    for n in daftar_nilai:
-        data_nilai.append({
-            "nim": n.nim,
-            "kode_kelas": n.kode_kelas,
-            "kehadiran": n.kehadiran,
-            "tugas": n.tugas,
-            "uts": n.uts,
-            "uas": n.uas
-        })
-    with open("nilai.json", "w") as file:
-        json.dump(data_nilai, file, indent=4)
-    print("Data nilai berhasil disimpan!")
+    daftar_krs = [KRS(**data) for data in database.baca("krs")]
 
 def baca_nilai():
     global daftar_nilai
-    daftar_nilai = []
-    if os.path.exists("nilai.json"):
-        with open("nilai.json", "r") as file:
-            try:
-                data_nilai = json.load(file)
-                for d in data_nilai:
-                    daftar_nilai.append(Nilai(
-                        d["nim"], d["kode_kelas"],
-                        d["kehadiran"], d["tugas"],
-                        d["uts"], d["uas"]
-                    ))
-            except json.JSONDecodeError:
-                daftar_nilai = []
+    daftar_nilai = [Nilai(**data) for data in database.baca("nilai")]
 
 def input_angka_nilai(label):
     while True:
@@ -971,8 +885,9 @@ def input_nilai(pengguna):
     uas = input_angka_nilai("Nilai UAS")
 
     nilai_baru = Nilai(nim, kode_kelas, kehadiran, tugas, uts, uas)
+    database.tambah("nilai", vars(nilai_baru))
     daftar_nilai.append(nilai_baru)
-    simpan_nilai()
+    print("Data nilai berhasil disimpan!")
     print(f"Nilai berhasil disimpan! Nilai Akhir: {nilai_baru.hitung_nilai_akhir():.2f} ({nilai_baru.konversi_huruf()})")
 
 def ubah_nilai(pengguna):
@@ -992,7 +907,8 @@ def ubah_nilai(pengguna):
             n.tugas = input_angka_nilai("Nilai Tugas")
             n.uts = input_angka_nilai("Nilai UTS")
             n.uas = input_angka_nilai("Nilai UAS")
-            simpan_nilai()
+            database.ubah("nilai", vars(n), {"nim": nim, "kode_kelas": kode_kelas})
+            print("Data nilai berhasil disimpan!")
             print(f"Nilai berhasil diubah! Nilai Akhir: {n.hitung_nilai_akhir():.2f} ({n.konversi_huruf()})")
             return
 
@@ -1270,6 +1186,7 @@ def main():
             print(f"\nTerjadi kesalahan: {e}. Program kembali ke menu login.")
 
 if __name__ == "__main__":
+    siapkan_database()
     baca_mahasiswa()
     baca_dosen()
     baca_matakuliah()
