@@ -106,45 +106,76 @@ class Admin(Pengguna):
 
     def tampilkan_menu(self):
         print("\n========== MENU ADMIN ==========")
-        print("1. Tambah Mahasiswa")
-        print("2. Tampilkan Mahasiswa")
-        print("3. Ubah Mahasiswa")
-        print("4. Hapus Mahasiswa")
-        print("5. Tambah Mata Kuliah")
-        print("6. Tampilkan Mata Kuliah")
-        print("7. Tambah Kelas Kuliah")
-        print("8. Tampilkan Kelas Kuliah")
-        print("9. Tambah Dosen")
-        print("10. Tampilkan Dosen")
-        print("11. Ubah Dosen")
-        print("12. Hapus Dosen")
-        print("13. Ubah Mata Kuliah")
-        print("14. Hapus Mata Kuliah")
-        print("15. Lihat KRS per Mata Kuliah")
-        print("16. Laporan Akademik")
-        print("17. Ubah Jadwal Kelas")
+        print("1. Kelola Data Mahasiswa")
+        print("2. Kelola Data Dosen")
+        print("3. Kelola Mata Kuliah")
+        print("4. Kelola Kelas Perkuliahan")
+        print("5. Kelola Jadwal Perkuliahan")
+        print("6. Lihat Data KRS Mahasiswa")
+        print("7. Laporan Akademik")
         print("0. Logout")
 
     def daftar_aksi(self):
         return {
-            "1": self.tambah_mahasiswa,
-            "2": self.tampilkan_mahasiswa,
-            "3": self.ubah_mahasiswa,
-            "4": self.hapus_mahasiswa,
-            "5": self.tambah_matakuliah,
-            "6": self.tampilkan_matakuliah,
-            "7": self.tambah_kelas,
-            "8": self.tampilkan_kelas,
-            "9": self.tambah_dosen,
-            "10": self.tampilkan_dosen,
-            "11": self.ubah_dosen,
-            "12": self.hapus_dosen,
-            "13": self.ubah_matakuliah,
-            "14": self.hapus_matakuliah,
-            "15": self.lihat_krs_per_matakuliah,
-            "16": self.buat_laporan_akademik,
-            "17": self.ubah_jadwal
+            "1": self.kelola_mahasiswa,
+            "2": self.kelola_dosen,
+            "3": self.kelola_matakuliah,
+            "4": self.kelola_kelas,
+            "5": self.ubah_jadwal,
+            "6": self.lihat_krs_per_matakuliah,
+            "7": self.buat_laporan_akademik
         }
+
+    def submenu(self, judul, daftar):
+        while True:
+            print(f"\n====== {judul} ======")
+
+            for nomor, (label, _) in enumerate(daftar, 1):
+                print(f"{nomor}. {label}")
+
+            print("0. Kembali")
+            pilihan = input("Pilih menu: ")
+
+            if pilihan == "0":
+                return
+
+            aksi = {str(nomor): fungsi for nomor, (_, fungsi) in enumerate(daftar, 1)}.get(pilihan)
+
+            if aksi is None:
+                print("Pilihan tidak valid!")
+            else:
+                aksi()
+
+    def kelola_mahasiswa(self):
+        self.submenu("KELOLA DATA MAHASISWA", [
+            ("Tambah", self.tambah_mahasiswa),
+            ("Tampilkan", self.tampilkan_mahasiswa),
+            ("Ubah", self.ubah_mahasiswa),
+            ("Hapus", self.hapus_mahasiswa)
+        ])
+
+    def kelola_dosen(self):
+        self.submenu("KELOLA DATA DOSEN", [
+            ("Tambah", self.tambah_dosen),
+            ("Tampilkan", self.tampilkan_dosen),
+            ("Ubah", self.ubah_dosen),
+            ("Hapus", self.hapus_dosen)
+        ])
+
+    def kelola_matakuliah(self):
+        self.submenu("KELOLA MATA KULIAH", [
+            ("Tambah", self.tambah_matakuliah),
+            ("Tampilkan", self.tampilkan_matakuliah),
+            ("Ubah", self.ubah_matakuliah),
+            ("Hapus", self.hapus_matakuliah)
+        ])
+
+    def kelola_kelas(self):
+        self.submenu("KELOLA KELAS PERKULIAHAN", [
+            ("Tambah", self.tambah_kelas),
+            ("Tampilkan", self.tampilkan_kelas),
+            ("Hapus", self.hapus_kelas)
+        ])
 
     def tambah_mahasiswa(self):
 
@@ -487,6 +518,29 @@ class Admin(Pengguna):
 
     def tampilkan_kelas(self):
         self.siakad.tampilkan_kelas()
+
+    def hapus_kelas(self):
+        print("\n=== HAPUS KELAS KULIAH ===")
+        kode_kelas = input_wajib("Masukkan kode kelas yang ingin dihapus: ")
+
+        for kelas in self.siakad.daftar_kelas:
+            if kelas.kode_kelas == kode_kelas:
+                jawab = input("KRS dan nilai di kelas ini ikut terhapus. Lanjut? (y/n): ")
+
+                if jawab.strip().lower() != "y":
+                    print("Penghapusan dibatalkan.")
+                    return
+
+                for tabel in ("kelas_kuliah", "krs", "nilai"):
+                    self.siakad.database.hapus(tabel, {"kode_kelas": kode_kelas})
+
+                self.siakad.daftar_kelas.remove(kelas)
+                self.siakad.muat_krs()
+                self.siakad.muat_nilai()
+                print("Kelas berhasil dihapus!")
+                return
+
+        print("Kelas tidak ditemukan!")
 
     def cari_bentrok(self, hari, waktu, ruangan, kecuali=None):
         for kelas in self.siakad.daftar_kelas:
@@ -1226,11 +1280,14 @@ class SIAKAD:
 
         return None
 
-    def proses_login(self):
-
+    def tampilkan_menu_awal(self):
         print("\n================================")
         print("       LOGIN MINI SIAKAD")
         print("================================")
+        print("1. Login")
+        print("0. Keluar")
+
+    def proses_login(self):
 
         username = input("Username : ")
         password = input("Password : ")
@@ -1257,6 +1314,17 @@ class SIAKAD:
 
         while True:
             try:
+                self.tampilkan_menu_awal()
+                pilihan = input("Pilih menu: ")
+
+                if pilihan == "0":
+                    print("Terima kasih sudah menggunakan Mini SIAKAD.")
+                    break
+
+                if pilihan != "1":
+                    print("Pilihan tidak valid!")
+                    continue
+
                 pengguna = self.proses_login()
                 if pengguna is not None:
                     gagal = 0
